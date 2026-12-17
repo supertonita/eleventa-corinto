@@ -141,6 +141,26 @@
     .cobro-main { flex: 2; padding: 20px; background: #f4f7fa; border-right: 1px solid #c0cbd9; }
     .cobro-sidebar { flex: 1; padding: 15px; background: #e8eef5; display: flex; flex-direction: column; gap: 8px; }
 
+    #toastConfirmacion {
+      position: fixed;
+      top: 56px;
+      right: 16px;
+      z-index: 2500;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-weight: bold;
+      font-size: 12px;
+      color: #fff;
+      background: #198754;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.25);
+      border: 1px solid rgba(255,255,255,0.35);
+    }
+    #toastConfirmacion.warn { background: #b45309; }
+    #toastConfirmacion.info { background: #1d528d; }
+
     #printAreaContainer { display: none; }
     @media print {
       body * { visibility: hidden; }
@@ -151,6 +171,7 @@
 </head>
 <body>
 
+  <div id="toastConfirmacion">✅ <span id="toastConfirmacionTexto">Listo</span></div>
   <div id="printAreaContainer"></div>
 
   <!-- PANTALLA 1: LOGIN -->
@@ -203,10 +224,11 @@
       <button class="nav-btn" id="navUsuarios" onclick="switchNav('usuariosView')"> Usuarios</button>
       <button class="nav-btn" id="navConfig" onclick="switchNav('configView')"> Configuración</button>
     </div>
-    <div style="font-size: 11px; color: #444; display: flex; align-items: center; gap: 10px;">
+    <div style="font-size: 11px; color: #444; display: flex; align-items: center; gap: 8px;">
       <span id="netStatusBadge" class="net-status net-online">CORINTO</span>
       <div>Atiende: <b id="lblCajeroName">FRANCISCO REYES</b> (<span id="lblCajaBadge">Caja 1</span>)</div>
-      <button class="op-btn" onclick="sincronizarDatosCargaUnica(true)" style="margin-left: 4px; cursor: pointer; padding: 2px 8px;">🔄 Sincronizar Nube</button>
+      <button id="btnSincronizarProd" class="op-btn" onclick="sincronizarDatosCargaUnica(true)" style="margin-left: 4px; cursor: pointer; padding: 2px 8px;">🔄 Sincronizar</button>
+      <button id="btnLimpiarMemoriaTop" class="op-btn" onclick="limpiarMemoriaTicketsLocal(true)" title="Liberar espacio de tickets en el navegador" style="cursor: pointer; padding: 2px 8px; background: #fff3cd; border-color: #d99a27; color: #7c4a00;">🧹 Limpiar Memoria</button>
       <button class="op-btn" onclick="cerrarSesion()" style="margin-left: 4px; cursor: pointer; background: #dc3545; color:#fff;">[Salir]</button>
     </div>
   </div>
@@ -465,6 +487,7 @@
         <label><b>Buscar Folio / Cajero:</b> <input type="text" id="searchHistorialInput" placeholder="Ej: TK-000001..." oninput="filtrarHistorialTickets()" style="padding: 4px 10px; border-radius: 20px; border: 1px solid #7f9db9;"></label>
         <label><b>Fecha:</b> <input type="date" id="searchHistorialFecha" onchange="filtrarHistorialTickets()" style="padding: 4px 10px; border-radius: 20px; border: 1px solid #7f9db9;"></label>
         <button class="op-btn" onclick="document.getElementById('searchHistorialFecha').value=''; filtrarHistorialTickets();">Ver Todo</button>
+        <button class="op-btn" style="background: #fff3cd; border-color: #d99a27; color: #7c4a00;" onclick="limpiarMemoriaTicketsLocal(true)">🧹 Limpiar Memoria Local</button>
       </div>
 
       <div style="display: grid; grid-template-columns: 2fr 1fr; flex: 1; overflow: hidden;">
@@ -769,14 +792,70 @@
         </div>
       </div>
       <div class="cobro-sidebar">
-        <button class="op-btn" style="background: #dbe8f6; border-color: #1d528d; padding:8px;" onclick="ejecutarCobroInteligente(true)">🖨️ F1 - Cobrar e Imprimir</button>
-        <button class="op-btn" style="padding:8px;" onclick="ejecutarCobroInteligente(false)">⚡ F2 - Cobrar sin Imprimir</button>
+        <button id="btnCobroF1" class="op-btn" style="background: #dbe8f6; border-color: #1d528d; padding:8px;" onclick="ejecutarCobroInteligente(true)">🖨️ F1 - Cobrar e Imprimir</button>
+        <button id="btnCobroF2" class="op-btn" style="padding:8px;" onclick="ejecutarCobroInteligente(false)">⚡ F2 - Cobrar sin Imprimir</button>
         <button class="op-btn" style="margin-top: auto; background:#dc3545; color:#fff;" onclick="cerrarModalCobro()">🚫 ESC - Cancelar</button>
       </div>
     </div>
   </div>
 
   <script>
+    const MAX_TICKETS_LOCALES = 120;
+
+    function escribirStorageSeguro(clave, valorString) {
+      try {
+        localStorage.setItem(clave, valorString);
+        return true;
+      } catch (err) {
+        if (clave === 'pos_historial_ventas_corinto') {
+          try {
+            const recortado = historialVentas.slice(0, 40);
+            localStorage.setItem(clave, JSON.stringify(recortado));
+            return true;
+          } catch (err2) {
+            try { localStorage.removeItem(clave); } catch (_) {}
+          }
+        }
+        return false;
+      }
+    }
+
+    function guardarHistorialSeguro(listaVentas) {
+      historialVentas = Array.isArray(listaVentas) ? listaVentas.slice(0, MAX_TICKETS_LOCALES) : [];
+      escribirStorageSeguro('pos_historial_ventas_corinto', JSON.stringify(historialVentas));
+    }
+
+    function limpiarMemoriaTicketsLocal(pedirConfirmacion = true) {
+      if (pedirConfirmacion) {
+        const ok = confirm(
+          "¿Deseas limpiar la memoria local de tickets guardados en este navegador?\n\n" +
+          "Se liberará el espacio de almacenamiento para evitar bloqueos al cobrar (se conservan tu catálogo y tus turnos)."
+        );
+        if (!ok) return;
+      }
+
+      historialVentas = [];
+      try {
+        localStorage.removeItem('pos_historial_ventas_corinto');
+      } catch (err) {
+        console.warn("No se pudo eliminar pos_historial_ventas_corinto:", err);
+      }
+
+      ticketSeleccionadoPreview = null;
+      const previewDiv = document.getElementById('ticketPreviewContent');
+      if (previewDiv) {
+        previewDiv.innerHTML = '<i style="color: #777;">Memoria local limpiada. Las ventas nuevas se guardan y sincronizan con normalidad.</i>';
+      }
+      const btnReimp = document.getElementById('btnReimprimirPreview');
+      const btnAnul = document.getElementById('btnAnularPreview');
+      if (btnReimp) btnReimp.style.display = 'none';
+      if (btnAnul) btnAnul.style.display = 'none';
+
+      filtrarHistorialTickets();
+      actualizarCorteCaja();
+      mostrarConfirmacionVisual("Memoria local de tickets liberada en Corinto", "ok");
+    }
+
     let ticketsGuardados = JSON.parse(localStorage.getItem('pos_tickets_pendientes_corinto') || 'null');
     let correlativoTicketActual = parseInt(localStorage.getItem('pos_correlativo_ticket_corinto')) || 1;
     
@@ -805,7 +884,8 @@
 
     let codigoEdicionAnterior = null;
     let itemEditandoPrecioIndex = null;
-    let cobrandoAhora = false;
+    let cobroEnProceso = false;
+    let toastTimeoutId = null;
     let ultimoAvisoTimer = null;
 
     let configTicket = JSON.parse(localStorage.getItem('pos_config_ticket_corinto') || 'null') || {
@@ -824,6 +904,21 @@
     let chartSalesBarInstance = null;
     let chartDeptosInstance = null;
 
+    function mostrarConfirmacionVisual(mensaje, tipo = 'ok') {
+      const toast = document.getElementById('toastConfirmacion');
+      const txt = document.getElementById('toastConfirmacionTexto');
+      if (!toast || !txt) return;
+      txt.innerText = mensaje;
+      toast.classList.remove('warn', 'info');
+      if (tipo === 'warn') toast.classList.add('warn');
+      if (tipo === 'info') toast.classList.add('info');
+      toast.style.display = 'flex';
+      if (toastTimeoutId) clearTimeout(toastTimeoutId);
+      toastTimeoutId = setTimeout(() => {
+        toast.style.display = 'none';
+      }, 2800);
+    }
+
     function mostrarAvisoUltimoItem(texto) {
       const pill = document.getElementById('lblUltimoItemAgregado');
       if (!pill) return;
@@ -833,6 +928,12 @@
       ultimoAvisoTimer = setTimeout(() => {
         pill.style.display = 'none';
       }, 3500);
+    }
+
+    function insertarItemAlPrincipio(ticketObj, itemData) {
+      if (!ticketObj || !Array.isArray(ticketObj.cart)) return;
+      ticketObj.cart.unshift(itemData);
+      ticketObj.selectedIndex = 0;
     }
 
     function insertarOActualizarItemAlPrincipio(ticketObj, itemData, cantidadSumar, codigoRef) {
@@ -852,12 +953,12 @@
           cantidad: Number(cantidadSumar) || 1
         };
       }
-      ticketObj.cart.unshift(itemFinal);
-      ticketObj.selectedIndex = 0;
+      insertarItemAlPrincipio(ticketObj, itemFinal);
 
       const precioUnit = itemFinal.precioAplicado !== undefined ? itemFinal.precioAplicado : itemFinal.precio;
       const importeItem = (Number(precioUnit) || 0) * (Number(itemFinal.cantidad) || 0);
       mostrarAvisoUltimoItem(`${itemFinal.descripcion} (${itemFinal.cantidad.toFixed(2)}) = $${importeItem.toFixed(2)}`);
+      mostrarConfirmacionVisual(`${itemFinal.descripcion} (${itemFinal.cantidad.toFixed(2)}) al inicio`);
 
       renderCart();
       renderTicketTabs();
@@ -898,7 +999,7 @@
     }
 
     function guardarTicketsEnMemoria() {
-      localStorage.setItem('pos_tickets_pendientes_corinto', JSON.stringify(tickets));
+      escribirStorageSeguro('pos_tickets_pendientes_corinto', JSON.stringify(tickets));
     }
 
     function normalizarCodigo(cadena) {
@@ -922,7 +1023,7 @@
       let numStr = String(correlativoTicketActual).padStart(6, '0');
       let folio = `TK-${numStr}`;
       correlativoTicketActual++;
-      localStorage.setItem('pos_correlativo_ticket_corinto', correlativoTicketActual);
+      escribirStorageSeguro('pos_correlativo_ticket_corinto', String(correlativoTicketActual));
       return folio;
     }
 
@@ -970,9 +1071,10 @@
       const val = input.value.trim();
       if (val && !departamentos.includes(val)) {
         departamentos.push(val);
-        localStorage.setItem('pos_deptos_corinto', JSON.stringify(departamentos));
+        escribirStorageSeguro('pos_deptos_corinto', JSON.stringify(departamentos));
         renderDepartamentosSelect();
         input.value = '';
+        mostrarConfirmacionVisual(`Departamento "${val}" agregado`);
       }
     }
 
@@ -980,7 +1082,8 @@
       const val = parseFloat(document.getElementById('cfgComisionLuz').value);
       if (isNaN(val) || val < 0) return alert("Ingrese un valor de comisión válido.");
       comisionLuzConfig = val;
-      localStorage.setItem('pos_comision_luz_corinto', comisionLuzConfig);
+      escribirStorageSeguro('pos_comision_luz_corinto', String(comisionLuzConfig));
+      mostrarConfirmacionVisual(`Comisión de luz: $${comisionLuzConfig.toFixed(2)}`);
       alert(`¡Comisión por recibo de luz actualizada a $${comisionLuzConfig.toFixed(2)}!`);
     }
 
@@ -1041,7 +1144,8 @@
       const valor = parseFloat(document.getElementById('promoValor').value) || 0;
 
       promociones.push({ id: Date.now(), titulo, tipo, filtro, cantidadMin, valor });
-      localStorage.setItem('pos_promos_corinto', JSON.stringify(promociones));
+      escribirStorageSeguro('pos_promos_corinto', JSON.stringify(promociones));
+      mostrarConfirmacionVisual(`Promo "${titulo}" activada`);
       alert("¡Promoción por cantidad activada correctamente!");
       document.getElementById('formPromo').reset();
       renderTablaPromos();
@@ -1050,8 +1154,9 @@
     function eliminarPromo(id) {
       if (confirm("¿Deseas eliminar esta promoción?")) {
         promociones = promociones.filter(p => p.id !== id);
-        localStorage.setItem('pos_promos_corinto', JSON.stringify(promociones));
+        escribirStorageSeguro('pos_promos_corinto', JSON.stringify(promociones));
         renderTablaPromos();
+        mostrarConfirmacionVisual("Promoción eliminada", "info");
       }
     }
 
@@ -1098,7 +1203,8 @@
         activo: true
       });
 
-      localStorage.setItem('pos_promos_cal_corinto', JSON.stringify(promocionesCalendario));
+      escribirStorageSeguro('pos_promos_cal_corinto', JSON.stringify(promocionesCalendario));
+      mostrarConfirmacionVisual(`Oferta "${titulo}" programada`);
       alert("¡Promoción programada por calendario exitosamente!");
       document.getElementById('formPromoCal').reset();
       renderTablaPromosCalendario();
@@ -1111,7 +1217,7 @@
       const p = promocionesCalendario.find(item => item.id === id);
       if (p) {
         p.activo = !p.activo;
-        localStorage.setItem('pos_promos_cal_corinto', JSON.stringify(promocionesCalendario));
+        escribirStorageSeguro('pos_promos_cal_corinto', JSON.stringify(promocionesCalendario));
         renderTablaPromosCalendario();
       }
     }
@@ -1122,7 +1228,7 @@
       }
       if (confirm("¿Deseas eliminar permanentemente esta promoción programada?")) {
         promocionesCalendario = promocionesCalendario.filter(item => item.id !== id);
-        localStorage.setItem('pos_promos_cal_corinto', JSON.stringify(promocionesCalendario));
+        escribirStorageSeguro('pos_promos_cal_corinto', JSON.stringify(promocionesCalendario));
         renderTablaPromosCalendario();
       }
     }
@@ -1259,27 +1365,39 @@
       configTicket.telefono = document.getElementById('cfgTelefono').value.trim();
       configTicket.mensajePie = document.getElementById('cfgMensajePie').value.trim();
       
-      localStorage.setItem('pos_config_ticket_corinto', JSON.stringify(configTicket));
+      escribirStorageSeguro('pos_config_ticket_corinto', JSON.stringify(configTicket));
 
       if (window.db && window.setDoc && window.doc) {
         try {
           await window.setDoc(window.doc(window.db, "configuracion", "ticket"), configTicket);
+          mostrarConfirmacionVisual("Datos del ticket guardados en Corinto");
           alert("¡Datos del ticket guardados en Corinto!");
         } catch (err) {
           console.warn("Error al guardar en nube:", err);
+          mostrarConfirmacionVisual("Datos del ticket guardados localmente", "warn");
           alert("¡Datos del ticket guardados localmente!");
         }
       }
     }
 
-    async function sincronizarDatosCargaUnica(forzarServidor = false) {
-      if (!window.db) return;
+    async function sincronizarDatosCargaUnica(mostrarAvisoManual = false) {
+      const btnSync = document.getElementById('btnSincronizarProd');
+      if (btnSync) btnSync.disabled = true;
+
+      if (!window.db) {
+        if (btnSync) btnSync.disabled = false;
+        if (mostrarAvisoManual) mostrarConfirmacionVisual("Firebase no disponible, usando caché local", "warn");
+        return;
+      }
+
       try {
+        if (mostrarAvisoManual) mostrarConfirmacionVisual("Cargando nuevos productos de Admin (Corinto)...", "info");
+
         let usersSnap;
         try {
-          usersSnap = forzarServidor 
+          usersSnap = mostrarAvisoManual && window.getDocsFromServer
             ? await window.getDocsFromServer(window.collection(window.db, "usuarios"))
-            : await window.getDocsFromCache(window.collection(window.db, "usuarios"));
+            : (window.getDocsFromCache ? await window.getDocsFromCache(window.collection(window.db, "usuarios")) : await window.getDocs(window.collection(window.db, "usuarios")));
         } catch (e) {
           usersSnap = await window.getDocs(window.collection(window.db, "usuarios"));
         }
@@ -1302,32 +1420,36 @@
 
         let prodsSnap;
         try {
-          prodsSnap = forzarServidor 
+          prodsSnap = mostrarAvisoManual && window.getDocsFromServer
             ? await window.getDocsFromServer(window.collection(window.db, "productos"))
-            : await window.getDocsFromCache(window.collection(window.db, "productos"));
+            : (window.getDocsFromCache ? await window.getDocsFromCache(window.collection(window.db, "productos")) : await window.getDocs(window.collection(window.db, "productos")));
         } catch (e) {
           prodsSnap = await window.getDocs(window.collection(window.db, "productos"));
         }
 
+        const previosCount = productos.length;
         let loadedProds = [];
-        prodsSnap.forEach(docSnap => loadedProds.push(docSnap.data()));
+        prodsSnap.forEach(docSnap => { if (docSnap.data()) loadedProds.push(docSnap.data()); });
+
+        const nuevosDetectados = loadedProds.filter(np =>
+          !productos.some(ep => obtenerPrimerCodigo(ep.codigo) === obtenerPrimerCodigo(np.codigo))
+        ).length;
+
         if (loadedProds.length > 0) {
           productos = loadedProds;
-          localStorage.setItem('pos_productos_cache_corinto', JSON.stringify(productos));
+          escribirStorageSeguro('pos_productos_cache_corinto', JSON.stringify(productos));
           renderTablaCatalogo();
         }
 
-        const qVentas = window.query(
-          window.collection(window.db, "ventas"),
-          window.orderBy("fecha", "desc"),
-          window.limit(500)
-        );
+        const qVentas = window.query && window.orderBy && window.limit
+          ? window.query(window.collection(window.db, "ventas"), window.orderBy("fecha", "desc"), window.limit(200))
+          : window.collection(window.db, "ventas");
 
         let ventasSnap;
         try {
-          ventasSnap = forzarServidor 
+          ventasSnap = mostrarAvisoManual && window.getDocsFromServer
             ? await window.getDocsFromServer(qVentas)
-            : await window.getDocsFromCache(qVentas);
+            : (window.getDocsFromCache ? await window.getDocsFromCache(qVentas) : await window.getDocs(qVentas));
         } catch (e) {
           ventasSnap = await window.getDocs(qVentas);
         }
@@ -1342,8 +1464,7 @@
 
         if (loadedVentas.length > 0) {
           loadedVentas.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
-          historialVentas = loadedVentas;
-          localStorage.setItem('pos_historial_ventas_corinto', JSON.stringify(historialVentas));
+          guardarHistorialSeguro(loadedVentas);
 
           let maxFolioNum = 0;
           historialVentas.forEach(v => {
@@ -1354,15 +1475,15 @@
           });
           if (maxFolioNum >= correlativoTicketActual) {
             correlativoTicketActual = maxFolioNum + 1;
-            localStorage.setItem('pos_correlativo_ticket_corinto', correlativoTicketActual);
+            escribirStorageSeguro('pos_correlativo_ticket_corinto', String(correlativoTicketActual));
           }
         }
 
         let clientsSnap;
         try {
-          clientsSnap = forzarServidor 
+          clientsSnap = mostrarAvisoManual && window.getDocsFromServer
             ? await window.getDocsFromServer(window.collection(window.db, "clients"))
-            : await window.getDocsFromCache(window.collection(window.db, "clients"));
+            : (window.getDocsFromCache ? await window.getDocsFromCache(window.collection(window.db, "clients")) : await window.getDocs(window.collection(window.db, "clients")));
         } catch (e) {
           clientsSnap = await window.getDocs(window.collection(window.db, "clients"));
         }
@@ -1376,10 +1497,24 @@
         });
         if (loadedClients.length > 0) {
           registeredClients = loadedClients;
-          localStorage.setItem('pos_clientes_fidelidad_cache_corinto', JSON.stringify(registeredClients));
+          escribirStorageSeguro('pos_clientes_fidelidad_cache_corinto', JSON.stringify(registeredClients));
+        }
+
+        if (mostrarAvisoManual) {
+          const msg = nuevosDetectados > 0
+            ? `Catálogo actualizado: +${nuevosDetectados} producto(s) nuevo(s) (${productos.length} total)`
+            : `Catálogo sincronizado (${productos.length} productos al día)`;
+          mostrarConfirmacionVisual(msg, "ok");
+        } else if (previosCount === 0 && productos.length > 0) {
+          mostrarConfirmacionVisual(`Catálogo cargado (${productos.length} productos)`);
         }
       } catch (err) {
         console.warn("Operando con caché local en Corinto:", err);
+        if (mostrarAvisoManual) {
+          mostrarConfirmacionVisual("Sin conexión: usando caché local en Corinto", "warn");
+        }
+      } finally {
+        if (btnSync) btnSync.disabled = false;
       }
     }
 
@@ -1444,6 +1579,7 @@
         document.getElementById('aperturaCajaScreen').style.display = 'flex';
       }
       document.getElementById('loginPass').value = '';
+      mostrarConfirmacionVisual(`Turno listo: ${usuarioActual.nombre} (${cajaActualSeleccionada})`);
     }
 
     function aplicarPermisosNavegacion() {
@@ -1471,8 +1607,9 @@
         activo: true,
         ventasTurno: []
       };
-      localStorage.setItem(turnoKey, JSON.stringify(nuevoTurno));
+      escribirStorageSeguro(turnoKey, JSON.stringify(nuevoTurno));
       document.getElementById('aperturaCajaScreen').style.display = 'none';
+      mostrarConfirmacionVisual(`Turno abierto en ${cajaActualSeleccionada} ($${fondo.toFixed(2)})`);
       switchNav('posView');
     }
 
@@ -1538,6 +1675,7 @@
       activeTicketId = newId;
       renderTicketTabs(); renderCart(); 
       guardarTicketsEnMemoria();
+      mostrarConfirmacionVisual(`Ticket "${nombreTicket}" creado`);
       cerrarModalNuevoTicket();
     }
 
@@ -1576,6 +1714,7 @@
       if (prod) {
         insertarOActualizarItemAlPrincipio(t, prod, cantidad, codigoBusqueda);
       } else {
+        mostrarConfirmacionVisual(`Código "${codigoBusqueda}" no encontrado`, "warn");
         alert("Producto no encontrado.");
       }
       inputEl.value = '';
@@ -1657,6 +1796,7 @@
       t.cart[itemEditandoPrecioIndex].precioAplicado = nuevoPrecio;
       renderCart();
       guardarTicketsEnMemoria();
+      mostrarConfirmacionVisual(`Precio actualizado a $${nuevoPrecio.toFixed(4)}`);
       cerrarModalEditarPrecio();
     }
 
@@ -1703,9 +1843,27 @@
       }
 
       if (modalCobro) {
-        if (e.key === 'F1') { e.preventDefault(); e.stopImmediatePropagation(); ejecutarCobroInteligente(true); return; }
-        if (e.key === 'F2') { e.preventDefault(); e.stopImmediatePropagation(); ejecutarCobroInteligente(false); return; }
-        if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cerrarModalCobro(); return; }
+        if (e.key === 'F1') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (!cobroEnProceso) ejecutarCobroInteligente(true);
+          return;
+        }
+        if (e.key === 'F2') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (!cobroEnProceso) ejecutarCobroInteligente(false);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          cerrarModalCobro();
+          return;
+        }
         return;
       }
 
@@ -1805,12 +1963,13 @@
       const idx = productos.findIndex(p => productoCoincideConCodigo(p, primerCodigo));
       if (idx > -1) productos[idx] = nuevo; else productos.push(nuevo);
 
-      localStorage.setItem('pos_productos_cache_corinto', JSON.stringify(productos));
+      escribirStorageSeguro('pos_productos_cache_corinto', JSON.stringify(productos));
       if (window.db && window.setDoc && window.doc) {
         await window.setDoc(window.doc(window.db, "productos", primerCodigo), nuevo);
       }
 
       codigoEdicionAnterior = null;
+      mostrarConfirmacionVisual(`Producto "${nuevo.descripcion}" guardado`);
       alert("¡Producto guardado y actualizado correctamente!");
       mostrarSubVistaProd('catalogo');
     }
@@ -1838,9 +1997,10 @@
       const primerCodigo = cod.split(',')[0].trim();
       if (confirm(`¿Eliminar producto con código(s) ${cod}?`)) {
         productos = productos.filter(p => !productoCoincideConCodigo(p, primerCodigo));
-        localStorage.setItem('pos_productos_cache_corinto', JSON.stringify(productos));
+        escribirStorageSeguro('pos_productos_cache_corinto', JSON.stringify(productos));
         if (window.db && window.deleteDoc && window.doc) await window.deleteDoc(window.doc(window.db, "productos", primerCodigo));
         renderTablaCatalogo();
+        mostrarConfirmacionVisual("Producto eliminado", "info");
       }
     }
 
@@ -1906,6 +2066,7 @@
       if (window.db && window.setDoc && window.doc) {
         try {
           await window.setDoc(window.doc(window.db, "usuarios", id), nuevoUsuario);
+          mostrarConfirmacionVisual(`Cajero ${nombre} guardado`);
           alert(`¡Cajero ${nombre} guardado y sincronizado!`);
         } catch (err) {
           console.warn("Guardado localmente, error en nube:", err);
@@ -1939,9 +2100,18 @@
       `).join('');
     }
 
+    function setBotonesCobroBloqueados(bloqueado) {
+      cobroEnProceso = bloqueado;
+      const b1 = document.getElementById('btnCobroF1');
+      const b2 = document.getElementById('btnCobroF2');
+      if (b1) b1.disabled = bloqueado;
+      if (b2) b2.disabled = bloqueado;
+    }
+
     function abrirModalCobro() {
       const t = getActiveTicket();
       if (t.cart.length === 0) return alert("El carrito está vacío.");
+      setBotonesCobroBloqueados(false);
       let subtotal = t.cart.reduce((a,i) => a + ((i.precioAplicado !== undefined ? i.precioAplicado : i.precio) * i.cantidad), 0);
       let total = Math.max(0, subtotal);
       document.getElementById('modalCobroTotal').innerText = `$${total.toFixed(2)}`;
@@ -1978,8 +2148,8 @@
     }
 
     function cerrarModalCobro() {
+      setBotonesCobroBloqueados(false);
       document.getElementById('cobroModal').classList.remove('active');
-      cobrandoAhora = false;
       focusBarcode();
     }
     
@@ -2038,21 +2208,33 @@
       document.getElementById('listaSugerenciasClientes').style.display = 'none';
     }
 
-    function ejecutarCobroInteligente(imprimirPapel) {
-      if (cobrandoAhora) return;
-      cobrandoAhora = true;
+    async function ejecutarCobroInteligente(imprimirPapel) {
+      if (cobroEnProceso) return;
+      setBotonesCobroBloqueados(true);
 
       try {
         let telefono = document.getElementById('inputCobroTelefono').value.replace(/\s+/g, '').replace(/-/g, '').trim();
-        let nombreCliente = document.getElementById('inputCobroNombre').value.trim() || "Cliente Corinto";
+        let nombreCliente = document.getElementById('inputCobroNombre').value.trim();
+
+        if (!nombreCliente) nombreCliente = "Cliente Corinto";
 
         const folioUnico = generarSiguienteFolioCorrelativo();
-        const ventaObj = procesarYGuardarVentaConFolio(imprimirPapel, folioUnico);
-        if (!ventaObj) return;
+
+        const ventaObj = procesarYGuardarVentaConFolio(imprimirPapel, folioUnico); 
+        if (!ventaObj) {
+          return;
+        }
+
+        mostrarConfirmacionVisual(
+          `Cobrado ${ventaObj.folio} ($${ventaObj.total.toFixed(2)})${imprimirPapel ? ' · Imprimiendo' : ''}`
+        );
 
         if (window.db && window.setDoc && window.doc) {
-          window.setDoc(window.doc(window.db, "tickets_digitales", folioUnico), ventaObj)
-            .catch(e => console.warn("Error al guardar ticket digital en nube:", e));
+          try {
+            await window.setDoc(window.doc(window.db, "tickets_digitales", folioUnico), ventaObj);
+          } catch (e) {
+            console.warn("Error al guardar ticket digital en nube:", e);
+          }
         }
 
         if (telefono && telefono.length >= 7) {
@@ -2063,14 +2245,17 @@
 
           const clienteExistente = registeredClients.find(c => c.phone === telefono);
           if (!clienteExistente && window.db && window.addDoc && window.collection) {
-            const nuevoClienteData = {
-              name: nombreCliente,
-              phone: telefono,
-              points: Math.floor(ventaObj.total),
-              createdAt: obtenerFechaHoraLocalISO()
-            };
-            window.addDoc(window.collection(window.db, "clients"), nuevoClienteData)
-              .catch(e => console.warn("Error al registrar cliente automático en Firestore:", e));
+            try {
+              const nuevoClienteData = {
+                name: nombreCliente,
+                phone: telefono,
+                points: Math.floor(ventaObj.total),
+                createdAt: obtenerFechaHoraLocalISO()
+              };
+              await window.addDoc(window.collection(window.db, "clients"), nuevoClienteData);
+            } catch (e) {
+              console.warn("Error al registrar cliente automático en Firestore:", e);
+            }
           }
 
           const puntosGanados = Math.floor(ventaObj.total);
@@ -2086,14 +2271,19 @@
             `_Estamos para servirle. Esperamos verle pronto._`;
 
           const urlWhatsAppApp = `whatsapp://send?phone=${telefonoCompleto}&text=${encodeURIComponent(mensajeWhatsApp)}`;
-          setTimeout(() => {
-            window.open(urlWhatsAppApp, '_blank');
-          }, imprimirPapel ? 900 : 250);
+          try {
+            const linkWa = document.createElement('a');
+            linkWa.href = urlWhatsAppApp;
+            linkWa.rel = 'noopener noreferrer';
+            document.body.appendChild(linkWa);
+            linkWa.click();
+            document.body.removeChild(linkWa);
+          } catch (waErr) {
+            console.warn("No se pudo abrir WhatsApp automáticamente:", waErr);
+          }
         }
       } finally {
-        setTimeout(() => {
-          cobrandoAhora = false;
-        }, 150);
+        setTimeout(() => setBotonesCobroBloqueados(false), 200);
       }
     }
 
@@ -2110,7 +2300,7 @@
         subtotal += precioFinal * cant;
         costoTotal += costoUnit * cant;
         return {
-          codigo: i.codigo,
+          codigo: obtenerPrimerCodigo(i.codigo),
           descripcion: i.descripcion,
           precio: precioFinal,
           costo: costoUnit,
@@ -2148,38 +2338,33 @@
 
       if (!historialVentas.some(v => v.folio === folioUnico)) {
         historialVentas.unshift(ventaObj);
-        if (historialVentas.length > 200) {
-          historialVentas = historialVentas.slice(0, 200);
-        }
       }
-      try {
-        localStorage.setItem('pos_historial_ventas_corinto', JSON.stringify(historialVentas));
-      } catch (e) {
-        historialVentas = historialVentas.slice(0, 50);
-        localStorage.setItem('pos_historial_ventas_corinto', JSON.stringify(historialVentas));
-      }
+      guardarHistorialSeguro(historialVentas);
 
       let turnoKey = `pos_turno_corinto_${cajaActualSeleccionada.replace(/\s+/g, '_')}`;
       let turnoCaja = JSON.parse(localStorage.getItem(turnoKey) || 'null');
       if (turnoCaja) {
         if (!Array.isArray(turnoCaja.ventasTurno)) turnoCaja.ventasTurno = [];
-        turnoCaja.ventasTurno.push({
-          folio: ventaObj.folio,
-          total: ventaObj.total,
-          ganancia: ventaObj.ganancia,
-          metodoPago: ventaObj.metodoPago,
-          estado: ventaObj.estado,
-          fecha: ventaObj.fecha
-        });
-        localStorage.setItem(turnoKey, JSON.stringify(turnoCaja));
+        if (!turnoCaja.ventasTurno.some(v => v.folio === folioUnico)) {
+          turnoCaja.ventasTurno.push({
+            folio: ventaObj.folio,
+            total: ventaObj.total,
+            ganancia: ventaObj.ganancia,
+            metodoPago: ventaObj.metodoPago,
+            estado: ventaObj.estado,
+            fecha: ventaObj.fecha
+          });
+          escribirStorageSeguro(turnoKey, JSON.stringify(turnoCaja));
+        }
       }
 
       if (window.db && window.setDoc && window.doc) {
-        window.setDoc(window.doc(window.db, "ventas", folioUnico), ventaObj)
-          .catch(e => console.warn("Error al guardar venta en Firestore:", e));
+        window.setDoc(window.doc(window.db, "ventas", folioUnico), ventaObj).catch((err) => {
+          console.warn("Error al guardar venta en Firestore:", err);
+        });
       }
 
-      document.getElementById('cobroModal').classList.remove('active');
+      cerrarModalCobro();
       t.cart = [];
       t.selectedIndex = -1;
       const pill = document.getElementById('lblUltimoItemAgregado');
@@ -2297,31 +2482,30 @@
         </div>
       `;
 
-      const qrTiendaEl = document.getElementById("qrTiendaInline");
-      const qrPuntosEl = document.getElementById("qrPuntosInline");
-      if (qrTiendaEl) qrTiendaEl.innerHTML = "";
-      if (qrPuntosEl) qrPuntosEl.innerHTML = "";
+      try {
+        if (typeof QRCode !== 'undefined') {
+          new QRCode(document.getElementById("qrTiendaInline"), { 
+            text: urlTiendaBase, 
+            width: 200, 
+            height: 200,
+            correctLevel: QRCode.CorrectLevel.M 
+          });
 
-      if (typeof QRCode !== 'undefined' && qrTiendaEl && qrPuntosEl) {
-        new QRCode(qrTiendaEl, { 
-          text: urlTiendaBase, 
-          width: 140, 
-          height: 140,
-          correctLevel: QRCode.CorrectLevel.M 
-        });
-
-        new QRCode(qrPuntosEl, { 
-          text: datosCanjeJSON, 
-          width: 140, 
-          height: 140,
-          correctLevel: QRCode.CorrectLevel.M 
-        });
+          new QRCode(document.getElementById("qrPuntosInline"), { 
+            text: datosCanjeJSON, 
+            width: 200, 
+            height: 200,
+            correctLevel: QRCode.CorrectLevel.M 
+          });
+        }
+      } catch (err) {
+        console.warn("Aviso: No se pudo generar el código QR, continuando con la impresión normal...", err);
       }
 
       setTimeout(() => {
         window.print();
         focusBarcode();
-      }, 200);
+      }, 300);
     }
 
     function filtrarHistorialTickets() {
@@ -2425,7 +2609,7 @@
           historialVentas[idx].estado = 'anulado';
         }
 
-        localStorage.setItem('pos_historial_ventas_corinto', JSON.stringify(historialVentas));
+        guardarHistorialSeguro(historialVentas);
 
         if (window.db && window.setDoc && window.doc) {
           try {
@@ -2435,6 +2619,7 @@
           }
         }
 
+        mostrarConfirmacionVisual(`Ticket ${ticketSeleccionadoPreview.folio} anulado`, "warn");
         alert(`¡El ticket ${ticketSeleccionadoPreview.folio} fue anulado correctamente y descontado de la caja!`);
         filtrarHistorialTickets();
         actualizarCorteCaja();
@@ -2496,9 +2681,10 @@
 
     function cerrarTurno() {
       if (confirm(`¿Deseas cerrar el turno de la ${cajaActualSeleccionada} y entregar la caja?`)) {
+        mostrarConfirmacionVisual(`Turno cerrado en ${cajaActualSeleccionada}`, "info");
         alert("Turno cerrado con éxito. Se ha limpiado el acumulado.");
         let turnoKey = `pos_turno_corinto_${cajaActualSeleccionada.replace(/\s+/g, '_')}`;
-        localStorage.removeItem(turnoKey);
+        try { localStorage.removeItem(turnoKey); } catch (_) {}
         cerrarSesion();
       }
     }
@@ -2790,6 +2976,7 @@
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "Utilidad_Por_Producto");
       XLSX.writeFile(wb, `Reporte_Utilidad_Corinto_${obtenerFechaHoyYMD()}.xlsx`);
+      mostrarConfirmacionVisual("Reporte Excel exportado");
     }
 
     function importarExcelProductos(e) {
@@ -2865,8 +3052,8 @@
             importadosCount++;
           }
 
-          localStorage.setItem('pos_productos_cache_corinto', JSON.stringify(productos));
-          
+          escribirStorageSeguro('pos_productos_cache_corinto', JSON.stringify(productos));
+          mostrarConfirmacionVisual(`Importados: ${importadosCount} producto(s)`);
           alert(`¡Proceso de importación completado!\n\n✅ Productos actualizados / agregados: ${importadosCount}\n⚠️ Filas omitidas (sin código/nombre): ${omitidosCount}`);
           renderTablaCatalogo();
 
@@ -2881,4 +3068,3 @@
   </script>
 </body>
 </html>
-  
