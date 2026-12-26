@@ -693,9 +693,19 @@
           </div>
           <div class="field-group" style="margin-bottom:0;">
             <label style="font-weight:normal; display:flex; align-items:center; gap:6px;">
-              <input type="checkbox" id="cfgRedondeo05" checked onchange="guardarCfgPesaje()"> Redondear peso variable a 0.05 lb
+              <input type="checkbox" id="cfgRedondeo05" checked onchange="guardarCfgPesaje()"> Redondear peso/importe variable a 0.05
             </label>
           </div>
+        </div>
+
+        <div style="background: #f8fafc; border: 1px solid #d0d7e1; padding: 15px; border-radius: 15px; grid-column: span 2;">
+          <h3 style="color: var(--accent-blue); margin-bottom: 10px;">📊 Respaldo de Base de Datos (Excel)</h3>
+          <p style="font-size: 12px; color: #555; margin-bottom: 10px;">
+            Descarga el catálogo de productos en <b>.xlsx</b> con las columnas: <b>Código de producto</b>, <b>Productos</b> y <b>Precio de costo</b>.
+          </p>
+          <button type="button" class="op-btn" style="background: #198754; color: #fff; padding: 7px 14px;" onclick="exportarBaseDatosExcel()">
+            📥 Descargar Base de Datos (Excel)
+          </button>
         </div>
 
         <div style="background: #f8fafc; border: 1px solid #d0d7e1; padding: 15px; border-radius: 15px; grid-column: span 2;">
@@ -714,7 +724,7 @@
   <div class="modal-overlay" id="buscadorModal">
     <div class="card-dialog" style="width: 650px;">
       <h2>🔍 Buscador de Productos (Teclas ↑/↓ y ENTER)</h2>
-      <input type="text" id="searchBuscadorInput" placeholder="Escribe..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="filtrarBuscadorModal()" style="width:100%; padding:8px; margin-bottom:10px; font-size:14px; border-radius:20px; border:1px solid #7f9db9;">
+      <input type="text" id="searchBuscadorInput" placeholder="Escribe las primeras letras (ej: arr) o código..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="filtrarBuscadorModalDebounced()" style="width:100%; padding:8px; margin-bottom:10px; font-size:14px; border-radius:20px; border:1px solid #7f9db9;">
       <div style="max-height: 320px; overflow-y: auto;" class="table-container">
         <table><thead><tr><th>Código</th><th>Descripción</th><th>Precio</th><th>Existencia</th></tr></thead><tbody id="buscadorModalTableBody"></tbody></table>
       </div>
@@ -906,6 +916,7 @@
 
     let buscadorResultados = [];
     let buscadorSelectedIndex = 0;
+    let buscadorTimer = null;
     let usuarioActual = null;
     let cajaActualSeleccionada = "Caja 1";
     let ticketSeleccionadoPreview = null;
@@ -954,7 +965,7 @@
       insertarItemAlPrincipio(ticketObj, itemFinal);
 
       const precioUnit = itemFinal.precioAplicado !== undefined ? itemFinal.precioAplicado : itemFinal.precio;
-      const importeItem = (Number(precioUnit) || 0) * (Number(itemFinal.cantidad) || 0);
+      const importeItem = calcularImporteItem({ ...itemFinal, precio: precioUnit });
       mostrarAvisoUltimoItem(`${itemFinal.descripcion} (${itemFinal.cantidad.toFixed(2)}) = $${importeItem.toFixed(2)}`);
       mostrarConfirmacionVisual(`${itemFinal.descripcion} (${itemFinal.cantidad.toFixed(2)}) al inicio`);
 
@@ -1116,13 +1127,63 @@
     function guardarCfgPesaje() {
       redondeo05Activo = document.getElementById('cfgRedondeo05').checked;
       escribirStorageSeguro('pos_redondeo_05_corinto', String(redondeo05Activo));
-      mostrarConfirmacionVisual(redondeo05Activo ? "Redondeo de peso a 0.05 activado" : "Redondeo de peso desactivado", "info");
+      renderCart();
+      mostrarConfirmacionVisual(redondeo05Activo ? "Redondeo de peso/importe a 0.05 activado" : "Redondeo desactivado", "info");
     }
 
     function ajustarPesoVariable(peso) {
       const p = Number(peso) || 0;
       if (!redondeo05Activo) return Math.round(p * 1000) / 1000;
       return Math.round(p / 0.05) * 0.05;
+    }
+
+    function redondearCincoCentavos(valor) {
+      const n = Number(valor) || 0;
+      if (!redondeo05Activo) return Number(n.toFixed(2));
+      return Number((Math.round(n / 0.05) * 0.05).toFixed(2));
+    }
+
+    function calcularImporteItem(item) {
+      const precioUnit = Number(item.precioAplicado !== undefined ? item.precioAplicado : item.precio) || 0;
+      const cant = Number(item.cantidad) || 0;
+      const raw = precioUnit * cant;
+      const unidad = String(item.unidad || '').toUpperCase();
+      const esVariable = unidad === 'LB' || unidad === 'KG' || item.tipo === 'granel';
+      return esVariable ? redondearCincoCentavos(raw) : Number(raw.toFixed(2));
+    }
+
+    function exportarBaseDatosExcel() {
+      if (!Array.isArray(productos) || productos.length === 0) {
+        return alert("No hay productos cargados para exportar.");
+      }
+
+      const vistos = new Set();
+      const rows = [];
+
+      productos.forEach(p => {
+        const codigo = obtenerPrimerCodigo(p.codigo || '');
+        const nombre = String(p.descripcion || '').trim();
+        const costo = Number(p.costo) || 0;
+        const clave = `${normalizarCodigo(codigo)}|${nombre.toLowerCase()}`;
+        if (!codigo && !nombre) return;
+        if (vistos.has(clave)) return;
+        vistos.add(clave);
+
+        rows.push({
+          "Código de producto": codigo,
+          "Productos": nombre,
+          "Precio de costo": Number(costo.toFixed(2))
+        });
+      });
+
+      rows.sort((a, b) => String(a["Productos"]).localeCompare(String(b["Productos"]), 'es'));
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Base_Datos_Corinto");
+      const nombreArchivo = `Base_Datos_Corinto_${obtenerFechaHoyYMD()}.xlsx`;
+      XLSX.writeFile(wb, nombreArchivo);
+      mostrarConfirmacionVisual(`Excel descargado (${rows.length} productos)`, "ok");
     }
 
     function procesarCodigoBalanzaCorinto(val) {
@@ -1611,7 +1672,7 @@
 
       t.cart.forEach((item, index) => {
         const precioVenta = item.precioAplicado !== undefined ? item.precioAplicado : item.precio;
-        const importe = precioVenta * item.cantidad;
+        const importe = calcularImporteItem({ ...item, precio: precioVenta });
         subtotal += importe; count += item.cantidad;
         const unidadLabel = item.unidad === 'LB' ? ' lb' : '';
         const etiquetaPromo = item.precioManual !== undefined ? ` <span style="color:blue; font-size:10px;">(Modificado)</span>`
@@ -1630,8 +1691,9 @@
             </td>
           </tr>`;
       });
-      document.getElementById('subtotalVal').innerText = `$${subtotal.toFixed(2)}`;
-      document.getElementById('totalVal').innerText = `$${Math.max(0, subtotal).toFixed(2)}`;
+      const subtotalRedondeado = Number(subtotal.toFixed(2));
+      document.getElementById('subtotalVal').innerText = `$${subtotalRedondeado.toFixed(2)}`;
+      document.getElementById('totalVal').innerText = `$${Math.max(0, subtotalRedondeado).toFixed(2)}`;
       document.getElementById('totalItemsCount').innerText = count.toFixed(2);
     }
 
@@ -1715,51 +1777,96 @@
     }, true);
 
     function abrirBuscadorModal() {
-      document.getElementById('buscadorModal').classList.add('active');
+      const modal = document.getElementById('buscadorModal');
       const input = document.getElementById('searchBuscadorInput');
+      modal.classList.add('active');
       input.setAttribute('name', 'pos_q_' + Date.now());
       input.value = '';
-      input.blur();
-      filtrarBuscadorModal();
-      setTimeout(() => { input.focus(); }, 40);
+      buscadorSelectedIndex = 0;
+      requestAnimationFrame(() => {
+        filtrarBuscadorModal();
+        setTimeout(() => input.focus(), 10);
+      });
     }
 
-    function cerrarBuscadorModal() { document.getElementById('buscadorModal').classList.remove('active'); focusBarcode(); }
+    function cerrarBuscadorModal() {
+      if (buscadorTimer) clearTimeout(buscadorTimer);
+      document.getElementById('buscadorModal').classList.remove('active');
+      focusBarcode();
+    }
+
+    function filtrarBuscadorModalDebounced() {
+      if (buscadorTimer) clearTimeout(buscadorTimer);
+      buscadorTimer = setTimeout(filtrarBuscadorModal, 55);
+    }
 
     function filtrarBuscadorModal() {
-      const q = document.getElementById('searchBuscadorInput').value.toLowerCase().trim();
+      const input = document.getElementById('searchBuscadorInput');
+      const q = (input ? input.value : '').toLowerCase().trim();
       const qLimpio = normalizarCodigo(q);
-      buscadorResultados = productos
-        .filter(p => {
-          if (!q) return true;
-          const descMatch = p.descripcion && p.descripcion.toLowerCase().includes(q);
-          const codMatch = p.codigo && p.codigo.split(',').some(c => normalizarCodigo(c).includes(qLimpio));
-          return descMatch || codMatch;
-        })
-        .sort((a, b) => {
-          const favA = esProductoFavorito(a) ? 1 : 0;
-          const favB = esProductoFavorito(b) ? 1 : 0;
-          if (favA !== favB) return favB - favA;
-          return String(a.descripcion || '').localeCompare(String(b.descripcion || ''), 'es');
-        });
+      const LIMITE_RENDER = 60;
+
+      // Sin texto: solo muestra destacados (★) limitados para que F11 sea instantáneo
+      if (!q) {
+        const destacados = productos
+          .filter(p => esProductoFavorito(p))
+          .sort((a, b) => String(a.descripcion || '').localeCompare(String(b.descripcion || ''), 'es'));
+        buscadorResultados = destacados.slice(0, LIMITE_RENDER);
+        buscadorSelectedIndex = 0;
+        renderTablaBuscadorModal(true);
+        return;
+      }
+
+      const coincidencias = [];
+      for (let i = 0; i < productos.length; i++) {
+        const p = productos[i];
+        const desc = String(p.descripcion || '').toLowerCase();
+        const descMatch = desc.includes(q);
+        const codMatch = p.codigo && p.codigo.split(',').some(c => normalizarCodigo(c).includes(qLimpio));
+        if (descMatch || codMatch) {
+          const fav = esProductoFavorito(p) ? 1 : 0;
+          const startsDesc = desc.startsWith(q) ? 1 : 0;
+          const startsCod = codMatch ? 1 : 0;
+          // Prioridad: 1) Destacado que empieza igual, 2) Destacado que coincide, 3) Normal que empieza igual, 4) Resto
+          const rank = (fav * 10) + ((startsDesc || startsCod) ? 5 : 0);
+          coincidencias.push({ p, rank, desc });
+        }
+      }
+
+      coincidencias.sort((a, b) => {
+        if (b.rank !== a.rank) return b.rank - a.rank;
+        return a.desc.localeCompare(b.desc, 'es');
+      });
+
+      buscadorResultados = coincidencias.slice(0, LIMITE_RENDER).map(item => item.p);
       buscadorSelectedIndex = 0;
-      renderTablaBuscadorModal();
+      renderTablaBuscadorModal(false);
     }
 
-    function renderTablaBuscadorModal() {
+    function renderTablaBuscadorModal(esEstadoVacio = false) {
       const tbody = document.getElementById('buscadorModalTableBody');
-      tbody.innerHTML = buscadorResultados.map((p, index) => {
+      if (buscadorResultados.length === 0) {
+        tbody.innerHTML = esEstadoVacio
+          ? '<tr><td colspan="4" style="text-align:center; color:#666; padding:14px;">Escribe las primeras letras para buscar (ej. <b>arr</b>). Marca productos con <b>☆</b> para verlos aquí al abrir F11.</td></tr>'
+          : '<tr><td colspan="4" style="text-align:center; color:#666; padding:14px;">Sin coincidencias.</td></tr>';
+        return;
+      }
+
+      let html = '';
+      for (let index = 0; index < buscadorResultados.length; index++) {
+        const p = buscadorResultados[index];
         const cod = obtenerPrimerCodigo(p.codigo);
         const fav = esProductoFavorito(p);
-        return `
+        html += `
           <tr data-idx="${index}" class="${index === buscadorSelectedIndex ? 'selected-row' : ''}" onclick="seleccionarProdBuscadorDirecto(${index})">
             <td><button type="button" class="op-btn" style="padding:2px 6px; margin-right:6px; color:${fav ? '#d99a27' : '#777'};" onclick="toggleFavoritoProducto('${cod}', event)" title="Favorito">${fav ? '★' : '☆'}</button>${cod}</td>
             <td>${p.descripcion} ${fav ? '<span style="color:#d99a27; font-size:11px;">★</span>' : ''}</td>
-            <td>$${(p.precio || 0).toFixed(2)}</td>
+            <td>$${(Number(p.precio) || 0).toFixed(2)}</td>
             <td>${p.existencia}</td>
           </tr>
         `;
-      }).join('');
+      }
+      tbody.innerHTML = html;
 
       const filaActiva = tbody.querySelector(`tr[data-idx="${buscadorSelectedIndex}"]`);
       if (filaActiva) filaActiva.scrollIntoView({ block: 'nearest', behavior: 'auto' });
@@ -1848,7 +1955,7 @@
           return String(a.descripcion || '').localeCompare(String(b.descripcion || ''), 'es');
         });
 
-      tbody.innerHTML = filtrados.map(p => {
+      tbody.innerHTML = filtrados.slice(0, 200).map(p => {
         const codPrim = obtenerPrimerCodigo(p.codigo);
         const fav = esProductoFavorito(p);
         return `
@@ -1939,7 +2046,7 @@
       const t = getActiveTicket();
       if (t.cart.length === 0) return alert("El carrito está vacío.");
       setBotonesCobroBloqueados(false);
-      const subtotal = t.cart.reduce((a,i) => a + ((i.precioAplicado !== undefined ? i.precioAplicado : i.precio) * i.cantidad), 0);
+      const subtotal = t.cart.reduce((a,i) => a + calcularImporteItem(i), 0);
       const total = Math.round(Math.max(0, subtotal) * 100) / 100;
       document.getElementById('modalCobroTotal').innerText = `$${total.toFixed(2)}`;
       document.getElementById('selectMetodoPago').value = 'efectivo';
@@ -2021,9 +2128,10 @@
         const precioFinal = i.precioAplicado !== undefined ? i.precioAplicado : i.precio;
         const cant = Number(i.cantidad) || 0;
         const costoUnit = Number(i.costo) || 0;
-        subtotal += precioFinal * cant;
+        const importeItem = calcularImporteItem({ ...i, precio: precioFinal });
+        subtotal += importeItem;
         costoTotal += costoUnit * cant;
-        return { codigo: obtenerPrimerCodigo(i.codigo), descripcion: i.descripcion, precio: precioFinal, costo: costoUnit, cantidad: cant, unidad: i.unidad || 'PZA', departamento: i.departamento || 'Abarrotes' };
+        return { codigo: obtenerPrimerCodigo(i.codigo), descripcion: i.descripcion, precio: precioFinal, costo: costoUnit, cantidad: cant, importe: importeItem, unidad: i.unidad || 'PZA', departamento: i.departamento || 'Abarrotes' };
       });
 
       const total = Math.round(Math.max(0, subtotal) * 100) / 100;
@@ -2133,7 +2241,7 @@
           <div style="font-size: 13px; line-height: 1.3;">Cajero: ${venta.cajero}<br>Pago: ${(venta.metodoPago || 'efectivo').toUpperCase()}<br>Folio: ${venta.folio}</div>
           <div style="font-weight: bold; letter-spacing: -1px; margin: 4px 0;">================================</div>
           <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
-            ${venta.items.map(i => `<tr><td style="width:18%;">${i.cantidad.toFixed(2)}${i.unidad==='LB'?'lb':''}</td><td style="width:52%;">${i.descripcion.substring(0, 22)}</td><td style="width:30%; text-align:right;">$${(i.cantidad * i.precio).toFixed(2)}</td></tr>`).join('')}
+            ${venta.items.map(i => `<tr><td style="width:18%;">${i.cantidad.toFixed(2)}${i.unidad==='LB'?'lb':''}</td><td style="width:52%;">${i.descripcion.substring(0, 22)}</td><td style="width:30%; text-align:right;">$${(i.importe !== undefined ? i.importe : i.cantidad * i.precio).toFixed(2)}</td></tr>`).join('')}
           </table>
           <div style="margin-top: 10px; font-size: 13px; text-align: center;">No. de Articulos: ${totalArticulos.toFixed(2)}</div>
           <div style="margin-top: 10px; text-align: right; font-size: 14px; line-height: 1.4;">
@@ -2182,7 +2290,7 @@
         <b>Pago:</b> ${(ticketSeleccionadoPreview.metodoPago || 'efectivo').toUpperCase()}<br>
         <b>Folio:</b> ${ticketSeleccionadoPreview.folio}<br>
         ================================<br>
-        ${ticketSeleccionadoPreview.items.map(i => `${i.cantidad.toFixed(2)}${i.unidad==='LB'?'lb':''} &nbsp; ${i.descripcion.substring(0, 14)} &nbsp; $${(i.precio * i.cantidad).toFixed(2)}`).join('<br>')}<br>
+        ${ticketSeleccionadoPreview.items.map(i => `${i.cantidad.toFixed(2)}${i.unidad==='LB'?'lb':''} &nbsp; ${i.descripcion.substring(0, 14)} &nbsp; $${(i.importe !== undefined ? i.importe : i.precio * i.cantidad).toFixed(2)}`).join('<br>')}<br>
         <div style="text-align:center; margin-top:6px;">No. de Articulos: ${totalArticulos.toFixed(2)}</div>
         <div style="text-align:right; font-weight:bold; margin-top:6px;">TOTAL: $${ticketSeleccionadoPreview.total.toFixed(2)}</div>
       `;
@@ -2285,11 +2393,12 @@
         totalVentas += v.total; totalGanancia += (v.ganancia || 0);
         v.items.forEach(i => {
           if (!mapProds[i.codigo]) mapProds[i.codigo] = { desc: i.descripcion, cant: 0, total: 0, ganancia: 0 };
-          const ganItem = (i.precio - (i.costo || 0)) * i.cantidad;
-          mapProds[i.codigo].cant += i.cantidad; mapProds[i.codigo].total += i.precio * i.cantidad; mapProds[i.codigo].ganancia += ganItem;
+          const impItem = i.importe !== undefined ? i.importe : i.precio * i.cantidad;
+          const ganItem = impItem - ((i.costo || 0) * i.cantidad);
+          mapProds[i.codigo].cant += i.cantidad; mapProds[i.codigo].total += impItem; mapProds[i.codigo].ganancia += ganItem;
           const depto = i.departamento || 'Abarrotes';
           if (!mapDeptos[depto]) mapDeptos[depto] = { total: 0, ganancia: 0 };
-          mapDeptos[depto].total += i.precio * i.cantidad; mapDeptos[depto].ganancia += ganItem;
+          mapDeptos[depto].total += impItem; mapDeptos[depto].ganancia += ganItem;
         });
       });
       document.getElementById('repTotalVentas').innerText = `$${totalVentas.toFixed(2)}`;
